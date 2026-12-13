@@ -1,7 +1,7 @@
 {
   "name": "grok-bot",
   "author": "Core Devices",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "private": true,
   "scripts": {
     "test": "node --test test/*.test.js"
@@ -38,7 +38,7 @@
       }
     ],
     "plugin": {
-      "description": "Send messages with time and phone coordinates to your Grok Bots and read their replies. With no bot named, sends to the default bot chosen in settings. Supports bot nicknames. Sign in in settings.",
+      "description": "Send messages with local time and phone coordinates to your Grok Bots and read their replies. With no bot named, sends to the default bot chosen in settings. Supports bot nicknames. Sign in in settings.",
       "script": "src/plugin/index.js",
       "sources": [
         {

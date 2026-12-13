@@ -105,7 +105,7 @@ test("connects, picks the first bot, sends and returns a receipt; replies are re
   assert.equal(sent.body.source, 2);
 
   const read = await service.action({ action: "read_grok_bot", args: { limit: 5 } });
-  const timestamp = new Date(Number(sent.body.sentAtMs)).toISOString();
+  const timestamp = new Date(Number(sent.body.sentAtMs) - 3600000).toISOString().slice(0, -1) + "-01:00 Etc/GMT+1";
   assert.equal(sent.body.text, `hello ⌚\n[Sent: ${timestamp} | GPS: 0, -12.345]`);
   assert.equal(read.text, "Ada: old reply\n\nre: " + sent.body.text);
 });
@@ -681,4 +681,25 @@ test("never dispatch without valid coordinates or space for metadata", async (t)
     await assert.rejects(send("hi"), /not sent/);
   }
   assert.ok(!grok.calls.some(c => c.url.endsWith("/SendGrokBotUserMessage")));
+});
+
+test("local send time follows coordinates across DST, midnight and fractional offsets", async (t) => {
+  const grok = fakeGrokBot();
+  const service = await connected(grok);
+  let coords, now;
+  t.mock.method(location, "getCurrentPosition", ok => ok({ coords }));
+  t.mock.method(Date, "now", () => now);
+  for (const [latitude, longitude, instant, expected] of [
+    [52.52, 13.405, "2026-10-25T00:30:00Z", "2026-10-25T02:30:00.000+02:00 Europe/Berlin"],
+    [52.52, 13.405, "2026-10-25T01:30:00Z", "2026-10-25T02:30:00.000+01:00 Europe/Berlin"],
+    [27.717, 85.324, "2026-12-31T18:15:00Z", "2027-01-01T00:00:00.000+05:45 Asia/Kathmandu"],
+    [40.71, -74.01, "2026-07-04T01:00:00Z", "2026-07-03T21:00:00.000-04:00 America/New_York"],
+  ]) {
+    coords = { latitude, longitude };
+    now = Date.parse(instant);
+    await service.action({ action: "send_to_agent", args: { message: "hi" } });
+    const body = grok.calls.at(-1).body;
+    assert.equal(body.sentAtMs, String(now));
+    assert.equal(body.text, `hi ⌚\n[Sent: ${expected} | GPS: ${latitude}, ${longitude}]`);
+  }
 });
