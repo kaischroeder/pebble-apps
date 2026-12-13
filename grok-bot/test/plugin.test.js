@@ -105,8 +105,8 @@ test("connects, picks the first bot, sends and returns a receipt; replies are re
   assert.equal(sent.body.source, 2);
 
   const read = await service.action({ action: "read_grok_bot", args: { limit: 5 } });
-  const timestamp = new Date(Number(sent.body.sentAtMs) - 3600000).toISOString().slice(0, -1) + "-01:00 Etc/GMT+1";
-  assert.equal(sent.body.text, `hello ⌚\n[Sent: ${timestamp} | GPS: 0, -12.345]`);
+  const timestamp = new Date(Number(sent.body.sentAtMs) - 3600000).toISOString().slice(0, 16) + "-01:00";
+  assert.equal(sent.body.text, `hello ⌚\n[Sent: ${timestamp} | GPS: 0.0000,-12.3450]`);
   assert.equal(read.text, "Ada: old reply\n\nre: " + sent.body.text);
 });
 
@@ -665,8 +665,8 @@ test("each send requests a fresh location, including named bots", async (t) => {
     await service.action({ action: "send_to_agent", args: { message: "hi", chat_id } });
   const sends = grok.calls.filter(c => c.url.endsWith("/SendGrokBotUserMessage"));
   assert.equal(sends.length, 2);
-  assert.match(sends[0].body.text, /GPS: 1, 0\]$/);
-  assert.match(sends[1].body.text, /GPS: 2, 0\]$/);
+  assert.match(sends[0].body.text, /GPS: 1\.0000,0\.0000\]$/);
+  assert.match(sends[1].body.text, /GPS: 2\.0000,0\.0000\]$/);
 });
 
 test("missing, denied, timed out or invalid GPS still sends once with device time", async (t) => {
@@ -684,7 +684,7 @@ test("missing, denied, timed out or invalid GPS still sends once with device tim
   ]) {
     geo.mock.mockImplementation(behavior);
     await service.action({ action: "send_to_agent", args: { message: "hi" } });
-    assert.equal(grok.calls.at(-1).body.text, "hi ⌚\n[Sent: 2027-01-01T01:00:00.000+02:00 (device)]");
+    assert.equal(grok.calls.at(-1).body.text, "hi ⌚\n[Sent: 2027-01-01T01:00+02:00 (device)]");
   }
   assert.equal(grok.calls.filter(c => c.url.endsWith("/SendGrokBotUserMessage")).length, 5);
 });
@@ -695,7 +695,7 @@ test("unavailable Intl preserves GPS and a full-length prompt still goes out", a
   t.mock.method(Intl, "DateTimeFormat", function () { throw new Error("unsupported"); });
   const send = message => service.action({ action: "send_to_agent", args: { message } });
   await send("hi");
-  assert.match(grok.calls.at(-1).body.text, /\(device\) \| GPS: 0, -12.345\]$/);
+  assert.match(grok.calls.at(-1).body.text, /\(device\) \| GPS: 0\.0000,-12\.3450\]$/);
   await send("x".repeat(16000));
   assert.equal(grok.calls.at(-1).body.text, "x".repeat(16000));
 });
@@ -713,16 +713,30 @@ test("local send time follows coordinates across DST, midnight and fractional of
   t.mock.method(location, "getCurrentPosition", ok => ok({ coords }));
   t.mock.method(Date, "now", () => now);
   for (const [latitude, longitude, instant, expected] of [
-    [52.52, 13.405, "2026-10-25T00:30:00Z", "2026-10-25T02:30:00.000+02:00 Europe/Berlin"],
-    [52.52, 13.405, "2026-10-25T01:30:00Z", "2026-10-25T02:30:00.000+01:00 Europe/Berlin"],
-    [27.717, 85.324, "2026-12-31T18:15:00Z", "2027-01-01T00:00:00.000+05:45 Asia/Kathmandu"],
-    [40.71, -74.01, "2026-07-04T01:00:00Z", "2026-07-03T21:00:00.000-04:00 America/New_York"],
+    [52.52, 13.405, "2026-10-25T00:30:00Z", "2026-10-25T02:30+02:00"],
+    [52.52, 13.405, "2026-10-25T01:30:00Z", "2026-10-25T02:30+01:00"],
+    [27.717, 85.324, "2026-12-31T18:15:00Z", "2027-01-01T00:00+05:45"],
+    [40.71, -74.01, "2026-07-04T01:00:00Z", "2026-07-03T21:00-04:00"],
   ]) {
     coords = { latitude, longitude };
     now = Date.parse(instant);
     await service.action({ action: "send_to_agent", args: { message: "hi" } });
     const body = grok.calls.at(-1).body;
     assert.equal(body.sentAtMs, String(now));
-    assert.equal(body.text, `hi ⌚\n[Sent: ${expected} | GPS: ${latitude}, ${longitude}]`);
+    assert.equal(body.text, `hi ⌚\n[Sent: ${expected} | GPS: ${latitude.toFixed(4)},${longitude.toFixed(4)}]`);
   }
+});
+
+test("compact metadata rounds coordinates while preserving exact API time", async (t) => {
+  const grok = fakeGrokBot();
+  const service = await connected(grok);
+  const now = Date.parse("2026-07-04T01:00:59.899Z");
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(location, "getCurrentPosition", ok => ok({
+    coords: { latitude: 40.713588, longitude: -74.016234 },
+  }));
+  await service.action({ action: "send_to_agent", args: { message: "hi" } });
+  const body = grok.calls.at(-1).body;
+  assert.equal(body.sentAtMs, String(now));
+  assert.equal(body.text, "hi ⌚\n[Sent: 2026-07-03T21:00-04:00 | GPS: 40.7136,-74.0162]");
 });

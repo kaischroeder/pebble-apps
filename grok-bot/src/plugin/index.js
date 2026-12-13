@@ -10,7 +10,7 @@ function tzlookup(Y,W){var X="XKXJXJXIXIXSXSXRXRXQXQXP##U;U;U;#$UZUZUZUZUZXHXGXG
 
 function formatOffsetTime(wall, offset) {
   var minutes = Math.abs(offset);
-  return new Date(wall).toISOString().slice(0, -1) + (offset < 0 ? "-" : "+") +
+  return new Date(wall).toISOString().slice(0, 16) + (offset < 0 ? "-" : "+") +
     ("0" + Math.floor(minutes / 60)).slice(-2) + ":" + ("0" + minutes % 60).slice(-2);
 }
 
@@ -18,7 +18,7 @@ function localSendTime(sentAt, coords) {
   var deviceOffset = -new Date(sentAt).getTimezoneOffset();
   var fallback = Number.isFinite(deviceOffset)
     ? formatOffsetTime(sentAt + deviceOffset * 60000, deviceOffset) + " (device)"
-    : new Date(sentAt).toISOString();
+    : new Date(sentAt).toISOString().slice(0, 16) + "Z";
   if (!coords) return fallback;
   try {
     var zone = tzlookup(coords.latitude, coords.longitude);
@@ -32,7 +32,7 @@ function localSendTime(sentAt, coords) {
     // including the two occurrences of the same hour when daylight saving ends.
     var wall = Date.UTC(+fields.year, fields.month - 1, +fields.day,
       fields.hour % 24, +fields.minute, +fields.second, sentAt % 1000);
-    return formatOffsetTime(wall, (wall - sentAt) / 60000) + " " + zone;
+    return formatOffsetTime(wall, (wall - sentAt) / 60000);
   } catch (error) {
     return fallback;
   }
@@ -40,7 +40,7 @@ function localSendTime(sentAt, coords) {
 
 function outboundText(message, sentAt, coords) {
   var stamp = localSendTime(sentAt, coords);
-  var gps = coords ? "GPS: " + coords.latitude + ", " + coords.longitude : "";
+  var gps = coords ? "GPS: " + coords.latitude.toFixed(4) + "," + coords.longitude.toFixed(4) : "";
   var time = "Sent: " + stamp;
   var details = gps ? [time + " | " + gps, gps, time] : [time];
   // The API also receives sentAtMs. Keep the entire prompt even at the limit.

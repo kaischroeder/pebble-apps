@@ -21,10 +21,13 @@ An Index agent destination (see `agent` in CoreApp's `plugins.md`).
 
 ## Time and location in this fork
 
-When available, `send_to_agent` includes the local send time (including UTC offset and time zone) and the phone's latitude and
-longitude in the chat text. This includes named bots and groups. Anyone with access to
+When available, `send_to_agent` includes local send time to the minute with
+its UTC offset and the phone's coordinates rounded to four decimal places.
+For example, `[Sent: 2026-07-03T21:00-04:00 | GPS: 40.7136,-74.0162]`.
+The [Index agent action](https://developer.repebble.com/guides/plugins/preview/)
+supplies a message and optional chat ID, without the original recording time. This includes named bots and groups. Anyone with access to
 the conversation can see these coordinates. For delayed Index recordings these values
-describe the phone at send time, not necessarily where or when you recorded the message.
+describe the phone at send time. The recording may have happened elsewhere or earlier.
 
 The plugin looks up the time zone offline with [@photostructure/tz-lookup](https://www.npmjs.com/package/@photostructure/tz-lookup)
 11.8.0 (CC0) and applies the runtime’s daylight saving rules using `Intl`.
