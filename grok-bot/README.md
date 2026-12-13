@@ -21,7 +21,7 @@ An Index agent destination (see `agent` in CoreApp's `plugins.md`).
 
 ## Time and location in this fork
 
-Every `send_to_agent` message includes the local send time (including UTC offset and time zone) and the phone's latitude and
+When available, `send_to_agent` includes the local send time (including UTC offset and time zone) and the phone's latitude and
 longitude in the chat text. This includes named bots and groups. Anyone with access to
 the conversation can see these coordinates. For delayed Index recordings these values
 describe the phone at send time, not necessarily where or when you recorded the message.
@@ -29,13 +29,15 @@ describe the phone at send time, not necessarily where or when you recorded the 
 The plugin looks up the time zone offline with [@photostructure/tz-lookup](https://www.npmjs.com/package/@photostructure/tz-lookup)
 11.8.0 (CC0) and applies the runtime’s daylight saving rules using `Intl`.
 The compact map is approximate near time zone boundaries. No location service
-receives the coordinates for this conversion. If the runtime cannot format the
-zone, the plugin reports an error before sending.
+receives the coordinates for this conversion. If the zone cannot be formatted,
+the plugin keeps the coordinates and uses the device time with its UTC offset
+(marked `device`), falling back to UTC if the offset is unavailable.
 
-Grant Location access to the plugin and allow Pebble to use the phone's location.
-The plugin requests a fresh, high-accuracy position for each send. Accuracy depends on
-the phone and its permissions. If location fails, the send times out, or the message
-including metadata exceeds 16,000 characters, the plugin stops before dispatch.
+Location access is optional. When time permits, the plugin requests a fresh
+position with a timeout of up to four seconds. If permission is denied or the
+position is unavailable, the message goes out with device time alone.
+Near the 16,000-character limit, the plugin drops extra fields to preserve
+the full message. The API always receives the send timestamp in `sentAtMs`.
 Reading replies does not request location.
 
 ## Settings

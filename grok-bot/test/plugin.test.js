@@ -658,7 +658,7 @@ test("each send requests a fresh location, including named bots", async (t) => {
   let count = 0;
   t.mock.method(location, "getCurrentPosition", (ok, fail, options) => {
     assert.equal(options.maximumAge, 0);
-    assert.ok(options.timeout > 0 && options.timeout <= 8000);
+    assert.ok(options.timeout > 0 && options.timeout <= 4000);
     ok({ coords: { latitude: ++count, longitude: 0 } });
   });
   for (const chat_id of ["a1", "Team"])
@@ -669,18 +669,41 @@ test("each send requests a fresh location, including named bots", async (t) => {
   assert.match(sends[1].body.text, /GPS: 2, 0\]$/);
 });
 
-test("never dispatch without valid coordinates or space for metadata", async (t) => {
+test("missing, denied, timed out or invalid GPS still sends once with device time", async (t) => {
   const grok = fakeGrokBot();
   const service = await connected(grok);
-  const send = message => service.action({ action: "send_to_agent", args: { message } });
-  await assert.rejects(send("x".repeat(16000)), /Shorten/);
-  const geo = t.mock.method(location, "getCurrentPosition", (ok, fail) => fail({ code: 1 }));
-  await assert.rejects(send("hi"), /not sent/);
-  for (const latitude of [NaN, 91, null]) {
-    geo.mock.mockImplementation(ok => ok({ coords: { latitude, longitude: 0 } }));
-    await assert.rejects(send("hi"), /not sent/);
+  t.mock.method(Date, "now", () => Date.parse("2026-12-31T23:00:00Z"));
+  t.mock.method(Date.prototype, "getTimezoneOffset", () => -120);
+  const geo = t.mock.method(location, "getCurrentPosition");
+  for (const behavior of [
+    (ok, fail) => fail({ code: 1 }),
+    (ok, fail) => fail({ code: 3 }),
+    () => { throw new Error("unavailable"); },
+    ok => ok({ coords: { latitude: 91, longitude: 0 } }),
+    ok => ok({ coords: { latitude: 0, longitude: NaN } }),
+  ]) {
+    geo.mock.mockImplementation(behavior);
+    await service.action({ action: "send_to_agent", args: { message: "hi" } });
+    assert.equal(grok.calls.at(-1).body.text, "hi ⌚\n[Sent: 2027-01-01T01:00:00.000+02:00 (device)]");
   }
-  assert.ok(!grok.calls.some(c => c.url.endsWith("/SendGrokBotUserMessage")));
+  assert.equal(grok.calls.filter(c => c.url.endsWith("/SendGrokBotUserMessage")).length, 5);
+});
+
+test("unavailable Intl preserves GPS and a full-length prompt still goes out", async (t) => {
+  const grok = fakeGrokBot();
+  const service = await connected(grok);
+  t.mock.method(Intl, "DateTimeFormat", function () { throw new Error("unsupported"); });
+  const send = message => service.action({ action: "send_to_agent", args: { message } });
+  await send("hi");
+  assert.match(grok.calls.at(-1).body.text, /\(device\) \| GPS: 0, -12.345\]$/);
+  await send("x".repeat(16000));
+  assert.equal(grok.calls.at(-1).body.text, "x".repeat(16000));
+});
+
+test("location is optional for plugin and callers", () => {
+  const manifest = require("../package.json").pebble;
+  assert.equal(manifest.usesPermissions.find(p => p.name === "Location").required, false);
+  assert.ok(!manifest.plugin.actions.find(a => a.name === "send_to_agent").callerPermissions.includes("Location"));
 });
 
 test("local send time follows coordinates across DST, midnight and fractional offsets", async (t) => {
