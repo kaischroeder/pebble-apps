@@ -19,6 +19,19 @@ An Index agent destination (see `agent` in CoreApp's `plugins.md`).
 - `agent/configured`: true once signed in and a default bot is chosen; `name` is that bot's
   nickname or name.
 
+## Time and location in this fork
+
+Every `send_to_agent` message includes the UTC send time and the phone's latitude and
+longitude in the chat text. This includes named bots and groups. Anyone with access to
+the conversation can see these coordinates. For delayed Index recordings these values
+describe the phone at send time, not necessarily where or when you recorded the message.
+
+Grant Location access to the plugin and allow Pebble to use the phone's location.
+The plugin requests a fresh, high-accuracy position for each send. Accuracy depends on
+the phone and its permissions. If location fails, the send times out, or the message
+including metadata exceeds 16,000 characters, the plugin stops before dispatch.
+Reading replies does not request location.
+
 ## Settings
 
 - **Your default bot**: search the account's bots and groups and pick where messages go when no

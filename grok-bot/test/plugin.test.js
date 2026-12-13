@@ -3,6 +3,13 @@ const assert = require("node:assert/strict");
 
 const { createService, safeError } = require("../src/plugin/index.js");
 
+const location = {
+  getCurrentPosition(success) {
+    success({ coords: { latitude: 0, longitude: -12.345 } });
+  },
+};
+Object.defineProperty(globalThis, "navigator", { value: { geolocation: location }, configurable: true });
+
 const BOX = "https://abc-pod-def.us12.cursorvm.com";
 
 function memoryStorage() {
@@ -98,7 +105,9 @@ test("connects, picks the first bot, sends and returns a receipt; replies are re
   assert.equal(sent.body.source, 2);
 
   const read = await service.action({ action: "read_grok_bot", args: { limit: 5 } });
-  assert.equal(read.text, "Ada: old reply\n\nre: hello ⌚");
+  const timestamp = new Date(Number(sent.body.sentAtMs)).toISOString();
+  assert.equal(sent.body.text, `hello ⌚\n[Sent: ${timestamp} | GPS: 0, -12.345]`);
+  assert.equal(read.text, "Ada: old reply\n\nre: " + sent.body.text);
 });
 
 test("reports a send the bot rejected as not sent", async () => {
@@ -385,7 +394,7 @@ test("through the Pebble wrapper, sends and source reads never write credentials
   };
   const local = memoryStorage();
   vm.runInNewContext(readFileSync(require.resolve("../src/plugin/index.js"), "utf8"),
-    { Pebble, fetch: grok.fetch, localStorage: local, Date, Math, JSON, Promise, Map, encodeURIComponent });
+    { Pebble, navigator, fetch: grok.fetch, localStorage: local, Date, Math, JSON, Promise, Map, encodeURIComponent });
   await new Promise((resolve) => handlers.config({ type: "connect", accessToken: "cursor-token" }, resolve));
 
   failWrites = true;
@@ -641,4 +650,35 @@ test('the spoken-name fallback keeps the nickname/name collision check; "new" an
   await assert.rejects(service.action({ action: "send_to_agent", args: { message: "tell the team bot to go", chat_id: 5 } }), /Name a Grok Bot/);
   const r = await service.action({ action: "send_to_agent", args: { message: "tell the new bot to go" } });
   assert.equal(JSON.parse(r.semanticResult).text, "tell the new bot to go ⌚");
+});
+
+test("each send requests a fresh location, including named bots", async (t) => {
+  const grok = fakeGrokBot();
+  const service = await connected(grok);
+  let count = 0;
+  t.mock.method(location, "getCurrentPosition", (ok, fail, options) => {
+    assert.equal(options.maximumAge, 0);
+    assert.ok(options.timeout > 0 && options.timeout <= 8000);
+    ok({ coords: { latitude: ++count, longitude: 0 } });
+  });
+  for (const chat_id of ["a1", "Team"])
+    await service.action({ action: "send_to_agent", args: { message: "hi", chat_id } });
+  const sends = grok.calls.filter(c => c.url.endsWith("/SendGrokBotUserMessage"));
+  assert.equal(sends.length, 2);
+  assert.match(sends[0].body.text, /GPS: 1, 0\]$/);
+  assert.match(sends[1].body.text, /GPS: 2, 0\]$/);
+});
+
+test("never dispatch without valid coordinates or space for metadata", async (t) => {
+  const grok = fakeGrokBot();
+  const service = await connected(grok);
+  const send = message => service.action({ action: "send_to_agent", args: { message } });
+  await assert.rejects(send("x".repeat(16000)), /Shorten/);
+  const geo = t.mock.method(location, "getCurrentPosition", (ok, fail) => fail({ code: 1 }));
+  await assert.rejects(send("hi"), /not sent/);
+  for (const latitude of [NaN, 91, null]) {
+    geo.mock.mockImplementation(ok => ok({ coords: { latitude, longitude: 0 } }));
+    await assert.rejects(send("hi"), /not sent/);
+  }
+  assert.ok(!grok.calls.some(c => c.url.endsWith("/SendGrokBotUserMessage")));
 });

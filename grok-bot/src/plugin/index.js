@@ -534,6 +534,24 @@ function createService(storage, fetch, cache) {
     }
   }
 
+  async function phoneLocation(timeout) {
+    var coords;
+    try {
+      var position = await new Promise(function (resolve, reject) {
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: true, maximumAge: 0, timeout: timeout,
+        });
+      });
+      coords = position && position.coords;
+    } catch (error) {
+      // Permission denied, timeout or missing geolocation API.
+    }
+    if (!coords || !Number.isFinite(coords.latitude) || Math.abs(coords.latitude) > 90 ||
+        !Number.isFinite(coords.longitude) || Math.abs(coords.longitude) > 180)
+      throw new PluginError("PLUGIN_UNAVAILABLE", "Message not sent. Check phone location access and try again.");
+    return coords;
+  }
+
   async function send(args) {
     var started = Date.now();
     var deadline = started + SEND_BUDGET_MS;
@@ -554,18 +572,26 @@ function createService(storage, fetch, cache) {
     if (named) { message = named.prompt; chatId = named.name; }
     var bot = await targetBot(call, state, chatId);
     var timing = "EnsureSandBox " + (boxed - started) + " ms, bot list " + (Date.now() - boxed) + " ms, " + (deadline - Date.now()) + " ms left";
-    if (deadline - Date.now() < SEND_MIN_LEFT_MS) {
+    var timeout = Math.min(8000, deadline - Date.now() - SEND_MIN_LEFT_MS);
+    if (timeout <= 0) {
       console.error("Grok Bot send: not sent, too slow: " + timing);
       throw new PluginError("PLUGIN_UNAVAILABLE", "Grok Bot is responding slowly, so the message was not sent. Try again shortly.");
     }
-    console.log("Grok Bot send: sending: " + timing + (named ? "; named bot from message" : ""));
+    var coords = await phoneLocation(timeout);
+    var sentAt = Date.now();
+    if (deadline - sentAt < SEND_MIN_LEFT_MS)
+      throw new PluginError("PLUGIN_UNAVAILABLE", "Location took too long. Message not sent.");
+    var text = message + " ⌚\n[Sent: " + new Date(sentAt).toISOString() +
+      " | GPS: " + coords.latitude + ", " + coords.longitude + "]";
+    if (text.length > MAX_MESSAGE)
+      throw new PluginError("INVALID_ARGS", "Message with time and location exceeds 16,000 characters. Shorten it and try again.");
     var clientNonce = nonce();
     var sent;
     try {
       // Sent through Cursor's API, as the desktop app does: a box's own /api/sendPrompt now 409s
       // for bots that run on Cursor's servers ("this version of the app can't message it").
       sent = await post(SEND_URL, apiHeaders(state), {
-        agentId: bot.id, messageId: clientNonce, text: message + " ⌚", sentAtMs: String(Date.now()),
+        agentId: bot.id, messageId: clientNonce, text: text, sentAtMs: String(sentAt),
         isFork: false, sessionId: "", source: 2 /* GrokBotClientSurface.MOBILE */, initiator: 1 /* USER */,
       }, deadline);
     } catch (e) {
